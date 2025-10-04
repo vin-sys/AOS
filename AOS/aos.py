@@ -4,7 +4,7 @@ AOS - A minimal mobile OS UI prototype using Tkinter.
 Requirements implemented:
 - Main file named aos.py.
 - Auto-create ./icons directory next to this file.
-- Load .png icons (finder.png, settings.png, gallery.png, etc) when present.
+- Auto-scan ./icons for .png icons and derive labels from filenames.
 - Centered, non-resizable window styled like a simple mobile home screen.
 - Grid layout of app icons with labels; clicking prints to console.
 - Modern flat UI colors; subtle rounded icon containers.
@@ -14,20 +14,15 @@ To run:
     python aos.py
 
 Place icons in: ./icons/
-Use 128x128 or 96x96 PNGs with transparent background for best results.
+Use ~64-128px PNGs with transparent background for best results.
 """
 
 import os
 import sys
+import math
 import pathlib
 import tkinter as tk
 from tkinter import ttk
-
-try:
-    from PIL import Image, ImageTk  # Pillow for PNG resizing and transparency
-    PIL_AVAILABLE = True
-except Exception:
-    PIL_AVAILABLE = False
 
 
 # -----------------------------
@@ -67,6 +62,14 @@ def center_window(window: tk.Tk, width: int, height: int) -> None:
     x = int((screen_w / 2) - (width / 2))
     y = int((screen_h / 2) - (height / 2))
     window.geometry(f"{width}x{height}+{x}+{y}")
+
+
+def format_label_from_filename(filename: str) -> str:
+    """Turn a filename like 'my_app-icon.png' into a label 'My App Icon'."""
+    stem = os.path.splitext(filename)[0]
+    normalized = stem.replace("_", " ").replace("-", " ")
+    collapsed = " ".join(part for part in normalized.split() if part)
+    return collapsed.title()
 
 
 class RoundedTile(tk.Canvas):
@@ -154,13 +157,16 @@ class AppIcon(ttk.Frame):
 
         if icon_path and os.path.exists(icon_path):
             try:
-                if PIL_AVAILABLE:
-                    img = Image.open(icon_path).convert("RGBA")
-                    img = img.resize((ICON_SIZE, ICON_SIZE), Image.LANCZOS)
-                    self.icon_image = ImageTk.PhotoImage(img)
+                # Use Tk's built-in PhotoImage for PNG. If the image is large,
+                # downscale using integer subsample so the displayed size is near ICON_SIZE.
+                base_img = tk.PhotoImage(file=icon_path)
+                width, height = base_img.width(), base_img.height()
+                scale_ratio = max(width, height) / float(ICON_SIZE)
+                if scale_ratio > 1.0:
+                    factor = max(1, int(math.ceil(scale_ratio)))
+                    self.icon_image = base_img.subsample(factor, factor)
                 else:
-                    # Fallback: use PhotoImage directly (may not handle alpha well)
-                    self.icon_image = tk.PhotoImage(file=icon_path)
+                    self.icon_image = base_img
                 icon_widget.configure(image=self.icon_image)
             except Exception:
                 # If loading fails, render a placeholder glyph
@@ -181,23 +187,16 @@ class AOSApp:
         self._build_layout()
 
     def _discover_apps(self):
-        """Return a list of (name, icon_path) tuples for known apps.
+        """Return a list of (name, icon_path) for all PNGs in the icons folder.
 
-        This is easy to extend by editing the `apps_catalog` list.
-        If an icon is missing, a placeholder will be used.
+        App labels are derived from filenames (e.g., finder.png -> Finder).
+        If an icon is missing or fails to load, a placeholder will be shown.
         """
-        apps_catalog = [
-            ("Finder", "finder.png"),
-            ("Settings", "settings.png"),
-            ("Gallery", "gallery.png"),
-            ("Music", "music.png"),
-            ("Browser", "browser.png"),
-            ("Notes", "notes.png"),
-        ]
-        results = []
-        for app_name, filename in apps_catalog:
-            icon_path = os.path.join(self.icons_dir, filename)
-            results.append((app_name, icon_path))
+        results: list[tuple[str, str]] = []
+        png_paths = sorted(pathlib.Path(self.icons_dir).glob("*.png"))
+        for path in png_paths:
+            label = format_label_from_filename(path.name)
+            results.append((label, str(path)))
         return results
 
     def _configure_theme(self):
